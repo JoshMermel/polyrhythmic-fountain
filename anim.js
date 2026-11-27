@@ -1,322 +1,305 @@
-// TODO: maybe make colors a hash of the pattern so it's random but consistant?
+import { mod } from './utils.js';
+import {
+  DWELL_DEPTH,
+  buildHandRhythm,
+  evaluateBallWorld,
+  evaluateHandWorld,
+} from './rhythm.js';
+import {
+  THROW_X,
+  CATCH_X,
+  computeJugglerPose,
+} from './juggler.js';
+import {
+  LEFT_HAND_COLOR,
+  RIGHT_HAND_COLOR,
+  pickDistinctColors,
+} from './colors.js';
 
-var radius = 10;
-var pace = 1; 
-var keyframe_count = 0;
+const BASE_RADIUS = 10;
+const BASE_DWELL_PX_PER_Y = 9;
 
-// Fisher-Yates shuffles an array
-function shuffle(array) {
-  var m = array.length, t, i;
-  while (m) {
-    i = Math.floor(Math.random() * m--);
-    t = array[m];
-    array[m] = array[i];
-    array[i] = t;
-  }
-  return array;
+let pace = 1;
+let keyframeCount = 0;
+let period = 120;
+let leftRhythm = null;
+let rightRhythm = null;
+let maxFlightDur = 1;
+let leftBalls = [];
+let rightBalls = [];
+let colorMode = 'by_hand';
+let leftHandColor = LEFT_HAND_COLOR;
+let rightHandColor = RIGHT_HAND_COLOR;
+
+let canvasEl = null;
+let ctx = null;
+let logicalWidth = 350;
+let logicalHeight = 600;
+let cachedMetrics = computeSceneMetrics(350, 600);
+let lastDrawTime = null;
+let lastPhase = null;
+let rafId = null;
+let resizeBound = false;
+let onFrameCallback = null;
+
+export function setPace(newPace) {
+  pace = newPace;
 }
 
-// Generates a random int in the range [min, max]
-function randInt(min, max) {
-  return Math.floor(Math.random() * (max - min + 1)) + min;
+export function setOnFrame(cb) {
+  onFrameCallback = cb;
 }
 
-var palette=[ "#000000", "#1CE6FF", "#FF34FF", "#FF4A46", "#008941", "#006FA6",
-  "#A30059", "#7A4900", "#0000A6", "#B79762", "#004D43", "#997D87", "#5A0007",
-  "#809693", "#1B4400", "#4FC601", "#3B5DFF", "#4A3B53", "#FF2F80", "#61615A",
-  "#BA0900", "#6B7900", "#00C2A0", "#B903AA", "#D16100", "#000035", "#7B4F4B",
-  "#A1C299", "#300018", "#0AA6D8", "#013349", "#00846F", "#372101", "#FFB500",
-  "#A079BF", "#CC0744", "#C0B9B2", "#001E09", "#00489C", "#6F0062", "#0CBD66",
-  "#456D75", "#B77B68", "#7A87A1", "#788D66", "#885578", "#FF8A9A", "#D157A0",
-  "#BEC459", "#456648", "#0086ED", "#886F4C", "#34362D", "#B4A8BD", "#00A6AA",
-  "#452C2C", "#636375", "#A3C8C9", "#FF913F", "#938A81", "#575329", "#B05B6F",
-  "#3B9700", "#04F757", "#C8A1A1", "#1E6E00", "#7900D7", "#A77500", "#6367A9",
-  "#A05837", "#6B002C", "#772600", "#D790FF", "#9B9700", "#549E79", "#201625",
-  "#72418F", "#BC23FF", "#99ADC0", "#3A2465", "#922329", "#5B4534", "#404E55",
-  "#0089A3", "#CB7E98", "#A4E804", "#324E72", "#6A3A4C"]
-
-function recolorRandomly() {
-  let local_palette = shuffle(palette);
-  for (let i = 0; i < lballs.length; i++) {
-      lballs[i].color = local_palette[i % local_palette.length];
-  }
-  for (let i = 0; i < rballs.length; i++) {
-      rballs[i].color = local_palette[(i + lballs.length) % local_palette.length];
-  }
+export function getHandColors() {
+  return { left: leftHandColor, right: rightHandColor };
 }
 
-// returns up and down times when the current is x
-function upDown(x, arr, period) {
-  let ret = {};
-  let up_idx = -1;
-  // TODO(jmerm): convert to binary search lol
-  for (let i = 0; i < arr.length; i++) {
-    if (arr[i] < x) {
-      up_idx = i;
-    } else {
-      break;
+export function computeSceneMetrics(canvasWidth, canvasHeight) {
+  const zoom = 1.0;
+  const radius = BASE_RADIUS;
+  const jugglerScale = canvasWidth / 350;
+  const dwellPxPerY = BASE_DWELL_PX_PER_Y;
+  const bottomMargin = Math.max(DWELL_DEPTH * dwellPxPerY + radius + 8, 56 * jugglerScale);
+  const handLineY = canvasHeight - bottomMargin;
+  const topMargin = radius + 14;
+  // Normalized flight peakY is in (0, 1]; map peakY=1 cleanly to availSky.
+  const flightPxPerY = Math.max(80, handLineY - topMargin);
+
+  return {
+    zoom,
+    radius,
+    jugglerScale,
+    handLineY,
+    dwellPxPerY,
+    flightPxPerY,
+    canvasWidth,
+    canvasHeight,
+  };
+}
+
+function worldToScreen(wx, wy, metrics, { useHandScale = false } = {}) {
+  const x = (wx * metrics.canvasWidth / 200) + (metrics.canvasWidth / 2);
+  const pxPerY = (useHandScale || wy <= 0) ? metrics.dwellPxPerY : metrics.flightPxPerY;
+  const y = metrics.handLineY - wy * pxPerY;
+  return { x, y };
+}
+
+const JUGGLER_STROKE = '#444444';
+const JUGGLER_FILL = '#ffffff';
+
+function drawArm(ctx2d, arm, scale) {
+  ctx2d.lineCap = 'round';
+  ctx2d.lineJoin = 'round';
+  ctx2d.strokeStyle = JUGGLER_STROKE;
+
+  ctx2d.lineWidth = Math.max(2.0, 3.5 * scale);
+  ctx2d.beginPath();
+  ctx2d.moveTo(arm.shoulder.x, arm.shoulder.y);
+  ctx2d.lineTo(arm.elbow.x, arm.elbow.y);
+  ctx2d.lineTo(arm.hand.x, arm.hand.y);
+  ctx2d.stroke();
+
+  ctx2d.fillStyle = JUGGLER_FILL;
+  ctx2d.lineWidth = Math.max(1.4, 2.0 * scale);
+  ctx2d.beginPath();
+  ctx2d.arc(arm.hand.x, arm.hand.y, Math.max(2.6, 4.5 * scale), 0, 2 * Math.PI);
+  ctx2d.fill();
+  ctx2d.stroke();
+}
+
+function drawJuggler(ctx2d, t, metrics) {
+  const leftWorld = leftRhythm
+    ? evaluateHandWorld(leftRhythm.handEvents, period, t, THROW_X[true], CATCH_X[true])
+    : { x: (THROW_X[true] + CATCH_X[true]) / 2, y: 0 };
+  const rightWorld = rightRhythm
+    ? evaluateHandWorld(rightRhythm.handEvents, period, t, THROW_X[false], CATCH_X[false])
+    : { x: (THROW_X[false] + CATCH_X[false]) / 2, y: 0 };
+
+  const leftHand = worldToScreen(leftWorld.x, leftWorld.y, metrics, { useHandScale: true });
+  const rightHand = worldToScreen(rightWorld.x, rightWorld.y, metrics, { useHandScale: true });
+
+  const pose = computeJugglerPose(
+    leftHand,
+    rightHand,
+    metrics.handLineY,
+    metrics.canvasWidth,
+    metrics.canvasHeight,
+    metrics.zoom
+  );
+  const s = pose.scale;
+  const cx = pose.collar.x;
+  const hipW = pose.rightHip.x - cx;
+  const bottomY = metrics.canvasHeight + 4;
+  const innerLegHalfGap = 5 * s;
+
+  ctx2d.save();
+  ctx2d.lineCap = 'round';
+  ctx2d.lineJoin = 'round';
+  ctx2d.strokeStyle = JUGGLER_STROKE;
+
+  // Neck
+  ctx2d.lineWidth = Math.max(2.0, 3.5 * s);
+  ctx2d.beginPath();
+  ctx2d.moveTo(pose.neckTop.x, pose.neckTop.y);
+  ctx2d.lineTo(pose.collar.x, pose.collar.y + 4 * s);
+  ctx2d.stroke();
+
+  // Torso with waist, hips, and upper legs
+  ctx2d.fillStyle = JUGGLER_FILL;
+  ctx2d.lineWidth = Math.max(1.8, 3.0 * s);
+  ctx2d.beginPath();
+  ctx2d.moveTo(cx - hipW * 1.02, bottomY);
+  ctx2d.lineTo(pose.leftHip.x, pose.leftHip.y);
+  ctx2d.quadraticCurveTo(pose.leftWaist.x, pose.leftWaist.y + 4 * s, pose.leftWaist.x, pose.leftWaist.y);
+  ctx2d.quadraticCurveTo(
+    pose.leftShoulder.x + 2 * s,
+    (pose.leftShoulder.y + pose.leftWaist.y) / 2,
+    pose.leftShoulder.x,
+    pose.leftShoulder.y
+  );
+  ctx2d.quadraticCurveTo(pose.leftShoulder.x, pose.collar.y, cx - 10 * s, pose.collar.y);
+  ctx2d.lineTo(cx + 10 * s, pose.collar.y);
+  ctx2d.quadraticCurveTo(pose.rightShoulder.x, pose.collar.y, pose.rightShoulder.x, pose.rightShoulder.y);
+  ctx2d.quadraticCurveTo(
+    pose.rightShoulder.x - 2 * s,
+    (pose.rightShoulder.y + pose.rightWaist.y) / 2,
+    pose.rightWaist.x,
+    pose.rightWaist.y
+  );
+  ctx2d.quadraticCurveTo(pose.rightWaist.x, pose.rightWaist.y + 4 * s, pose.rightHip.x, pose.rightHip.y);
+  ctx2d.lineTo(cx + hipW * 1.02, bottomY);
+  ctx2d.lineTo(cx + innerLegHalfGap, bottomY);
+  ctx2d.lineTo(pose.crotch.x, pose.crotch.y);
+  ctx2d.lineTo(cx - innerLegHalfGap, bottomY);
+  ctx2d.closePath();
+  ctx2d.fill();
+  ctx2d.stroke();
+
+  // Head
+  ctx2d.fillStyle = JUGGLER_FILL;
+  ctx2d.lineWidth = Math.max(1.8, 3.0 * s);
+  ctx2d.beginPath();
+  ctx2d.arc(pose.headCenter.x, pose.headCenter.y, pose.headRadius, 0, 2 * Math.PI);
+  ctx2d.fill();
+  ctx2d.stroke();
+
+  // 3D-IK arms
+  drawArm(ctx2d, pose.leftArm, s);
+  drawArm(ctx2d, pose.rightArm, s);
+
+  ctx2d.restore();
+}
+
+export function applyColors(mode = colorMode) {
+  colorMode = mode;
+  if (colorMode === 'by_hand') {
+    leftHandColor = LEFT_HAND_COLOR;
+    rightHandColor = RIGHT_HAND_COLOR;
+    for (const ball of leftBalls) {
+      ball.color = leftHandColor;
     }
-  }
-
-  if (up_idx === -1) {
-    ret.up_time = arr[arr.length - 1] - period;
-    ret.down_time = arr[0];
-  } else if (up_idx === arr.length - 1) {
-    ret.up_time = arr[up_idx];
-    ret.down_time = arr[0] + period;
+    for (const ball of rightBalls) {
+      ball.color = rightHandColor;
+    }
   } else {
-    ret.up_time = arr[up_idx];
-    ret.down_time = arr[up_idx + 1];
-  }
-
-  return ret;
-}
-
-function maxTime(seq, period) {
-  let copy = Array.from(seq);
-  copy.push(copy[0] + period);
-  copy.push(copy[1] + period);
-  let diff = -1;
-  for (let i = 0; i < copy.length - 2; i++) {
-    if (copy[i + 2] - copy[i] > diff) {
-      diff = copy[i + 2]- copy[i];
+    const total = leftBalls.length + rightBalls.length;
+    const picked = pickDistinctColors(total, { randomize: true });
+    for (let i = 0; i < leftBalls.length; i++) {
+      leftBalls[i].color = picked[i];
     }
-  }
-  return diff;
-}
-
-var dwell_ratio = 0.9;
-// landing times is a sorted array 
-function Ball(toss_x, catch_x, landing_times, period, max) {
-  this.toss_x = toss_x;
-  this.catch_x = catch_x;
-  this.x = 0;
-  this.y = 0;
-  this.landing_times = landing_times;
-  this.period = period;
-  this.max = max;
-  // default to be set later.
-  this.color = 0;
-  this.updatePosition = function(keyframe_count) {
-    keyframe_count %= period;
-    let {up_time, down_time} = upDown(keyframe_count, this.landing_times, this.period);
-
-    let progress = (keyframe_count - up_time) / (down_time - up_time);
-    if (progress < dwell_ratio) {
-      // toss
-      progress /= dwell_ratio;
-      this.x = this.toss_x + ((this.catch_x - this.toss_x) * progress);
-      this.y = (this.x - this.toss_x) * (this.x - this.catch_x) * (down_time - up_time) * (down_time - up_time) / 5;
-      this.y /= (this.max * this.max);
-    } else {
-      // dwell
-      progress -= dwell_ratio;
-      progress /= (1 - dwell_ratio);
-      this.x = this.catch_x - ((this.catch_x - this.toss_x) * progress);
-      this.y = -1 * (this.x - this.toss_x) * (this.x - this.catch_x) / 100;
+    for (let i = 0; i < rightBalls.length; i++) {
+      rightBalls[i].color = picked[leftBalls.length + i];
     }
-    
-    this.y += 550;
-
-  };
-  this.drawSelf = function(ctx) {
-    ctx.fillStyle = this.color;
-    ctx.beginPath();
-    ctx.arc(this.x, this.y, radius, 0, 2 * Math.PI);
-    ctx.fill();
-  };
-}
-
-var lballs = [];
-var rballs = [];
-function StartAnimation() {
-  window.requestAnimationFrame(draw);
-}
-
-function clearButtonColor() {
-  for (let i = 1; i <= 6; i++) {
-    for (let j = 1; j <= 6; j++) {
-      if (i !== j) {
-        document.getElementById(i + "/" + j).removeAttribute("style");
-      }
-    }
+    leftHandColor = leftBalls[0]?.color || LEFT_HAND_COLOR;
+    rightHandColor = rightBalls[0]?.color || RIGHT_HAND_COLOR;
   }
 }
 
-// Draws balls to the canvas when time = timestamp.
-var last_draw_time = 0;
+export function setPattern(leftBeats, rightBeats, measurePeriod, leftCount = 2, rightCount = 2, mode = colorMode) {
+  period = measurePeriod;
+  leftRhythm = buildHandRhythm(leftBeats, measurePeriod, leftCount);
+  rightRhythm = buildHandRhythm(rightBeats, measurePeriod, rightCount);
+  maxFlightDur = Math.max(leftRhythm.maxFlightDur, rightRhythm.maxFlightDur, 1);
+
+  leftBalls = leftRhythm.ballTracks.map(track => ({
+    track,
+    tossX: THROW_X[true],
+    catchX: CATCH_X[true],
+    color: LEFT_HAND_COLOR,
+  }));
+  rightBalls = rightRhythm.ballTracks.map(track => ({
+    track,
+    tossX: THROW_X[false],
+    catchX: CATCH_X[false],
+    color: RIGHT_HAND_COLOR,
+  }));
+
+  keyframeCount = 0;
+  lastPhase = null;
+  applyColors(mode);
+}
+
+export function resizeCanvas() {
+  if (!canvasEl || !ctx) {
+    return;
+  }
+  const dpr = window.devicePixelRatio || 1;
+  logicalWidth = canvasEl.clientWidth || 350;
+  logicalHeight = canvasEl.clientHeight || 600;
+  canvasEl.width = Math.round(logicalWidth * dpr);
+  canvasEl.height = Math.round(logicalHeight * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cachedMetrics = computeSceneMetrics(logicalWidth, logicalHeight);
+}
+
+export function startAnimation(canvas) {
+  canvasEl = canvas || document.getElementById('canvas');
+  if (!canvasEl) {
+    return;
+  }
+  ctx = canvasEl.getContext('2d');
+  resizeCanvas();
+  if (!resizeBound) {
+    window.addEventListener('resize', resizeCanvas);
+    resizeBound = true;
+  }
+  if (rafId !== null) {
+    window.cancelAnimationFrame(rafId);
+  }
+  lastDrawTime = null;
+  rafId = window.requestAnimationFrame(draw);
+}
+
+function drawBallsList(ctx2d, list, t, metrics) {
+  for (const ball of list) {
+    const pos = evaluateBallWorld(ball.track, t, ball.tossX, ball.catchX, maxFlightDur);
+    const { x, y } = worldToScreen(pos.x, pos.y, metrics);
+    ctx2d.fillStyle = ball.color;
+    ctx2d.beginPath();
+    ctx2d.arc(x, y, metrics.radius, 0, 2 * Math.PI);
+    ctx2d.fill();
+  }
+}
+
 function draw(timestamp) {
-  var delta = timestamp - last_draw_time;
-  last_draw_time = timestamp;
-  // on a 60fps screen, each frame should happen about every 16ms.
-  keyframe_count += delta * pace / 16;
-  var ctx = document.getElementById("canvas").getContext("2d");
-  ctx.clearRect(0,0,canvas.width,canvas.height); 
-  
-  for (let ball of lballs) {
-    ball.updatePosition(keyframe_count);
-    ball.drawSelf(ctx);
+  if (lastDrawTime === null) {
+    lastDrawTime = timestamp;
   }
-  for (let ball of rballs) {
-    ball.updatePosition(keyframe_count);
-    ball.drawSelf(ctx);
-  }
+  const delta = Math.min(timestamp - lastDrawTime, 100);
+  lastDrawTime = timestamp;
 
-  window.requestAnimationFrame(draw);
-}
+  keyframeCount += delta * pace / 16;
 
-function makeBalls(landing_times, period, toss_x, catch_x, max) {
-  // first dupe the landing times so it's divisible by the number of balls
-  let b1 = [];
-  let b2 = [];
-  let old_length = landing_times.length;
-  for (let i = 0; i < old_length; i++) {
-    landing_times.push(landing_times[i] + period);
-  }
-  for (let i = 0; i < landing_times.length; i+=2) {
-    b1.push(landing_times[i]);
-    b2.push(landing_times[i+1]);
-  }
-  return [new Ball(toss_x, catch_x, b1, 2 * period, max), new Ball(toss_x, catch_x, b2, 2 * period, max)];
-}
+  ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+  drawJuggler(ctx, keyframeCount, cachedMetrics);
+  drawBallsList(ctx, leftBalls, keyframeCount, cachedMetrics);
+  drawBallsList(ctx, rightBalls, keyframeCount, cachedMetrics);
 
-function randomSeq(spacing, period) {
-  let ret = [];
-  ret.push(randInt(0, Math.min(period, 40)));
-  while (ret[ret.length - 1] < period) {
-    let tmp = ret[ret.length - 1] + spacing;
-    tmp = randInt(tmp, tmp + 120);
-    if (tmp < period) {
-      ret.push(tmp);
-    } else {
-      return ret;
-    }
-  }
-}
-
-function toLandingTimes(str) {
-  let landing_times = [];
-  for (let time of str.split(",")) {
-    landing_times.push(+time);
-  }
-  return landing_times;
-}
-
-function updateLballs(landing_times, period, max) {
-  lballs = makeBalls(landing_times, period, 125, 25, max);
-}
-function updateRballs(landing_times, period, max) {
-  rballs = makeBalls(landing_times, period, 225, 325, max);
-}
-
-// return an error if it's bad or empty string if it's good.
-function validateLandingTimes(str) {
-  let last = -1;
-  for (let split of str.split(",")) {
-    let tmp = +split;
-    if (isNaN(tmp)) {
-      return "Error: Failed to parse '" + split + "' as a number";
-    } else if (tmp < 0) {
-      return "Error: Beats must be greater than 0";
-    } else if (tmp < last) {
-      return "Error: Beats must be monotonically increasing";
-    }
-    last = tmp;
-  }
-  return "";
-}
-
-function doRandomArhythmically() {
-  let period = randInt(100, 400);
-  let lseq = randomSeq(30, period);
-  let rseq = randomSeq(30, period);
-
-  document.getElementById("left").value = lseq.join(",");
-  document.getElementById("right").value = rseq.join(",");
-  document.getElementById("period").value = period;
-
-  let max = Math.max(maxTime(lseq, period), maxTime(rseq, period));
-
-  updateLballs(lseq, period, max);
-  updateRballs(rseq, period, max);
-  recolorRandomly();
-  clearButtonColor();
-}
-
-function doRandomNicely() {
-  let l = randInt(2,6);
-  let r = randInt(2,5);
-  if (r >= l) {
-    r += 1;
-  }
-  doRatio(l, r);
-}
-
-function doRatio(l, r) {
-  let period = l * r * 10;
-  while (period < 120) {
-    period += l * r * 10;
-  }
-  let lseq = [];
-  for (let i = 0; i < l; i++) {
-    lseq.push(period * i / l)
-  }
-  let rseq = [];
-  for (let i = 0; i < r; i++) {
-    rseq.push(period * i / r)
+  if (period > 0 && onFrameCallback) {
+    const curPhase = mod(keyframeCount, period);
+    onFrameCallback(lastPhase, curPhase, period);
+    lastPhase = curPhase;
   }
 
-  document.getElementById("left").value = lseq.join(",");
-  document.getElementById("right").value = rseq.join(",");
-  document.getElementById("period").value = period;
-
-  let max = Math.max(maxTime(lseq, period), maxTime(rseq, period));
-
-  updateLballs(lseq, period, max)
-  updateRballs(rseq, period, max);
-  recolorRandomly();
-  clearButtonColor();
-  document.getElementById(l + "/" + r).setAttribute("style", "background-color:#86b3b1")
-}
-
-function updateAnimation(llanding_times_str, rlanding_times_str, period) {
-  if (isNaN(period)) {
-    document.getElementById("err").innerHTML = "Error: Failed to parse Measure Length (" + period + ") as an integer";
-    return;
-  }
-  if (period <= 0) {
-    document.getElementById("err").innerHTML = "Error: Mesure length must be larger than 0";
-    return;
-  }
-
-  // check that sequences can be parsed
-  let err = validateLandingTimes(llanding_times_str);
-  if (err !== "") {
-    document.getElementById("err").innerHTML = err;
-    return;
-  }
-  err = validateLandingTimes(rlanding_times_str);
-  if (err !== "") {
-    document.getElementById("err").innerHTML = err;
-    return;
-  }
-
-  // parse
-  let lseq = toLandingTimes(llanding_times_str);
-  let rseq = toLandingTimes(rlanding_times_str);
-
-  // make sure seqs are shorter than period
-  if (lseq[lseq.length -1] >= period || rseq[rseq.length -1] >= period) {
-    document.getElementById("err").innerHTML = "Error: Landing times must all be less than the period";
-    return;
-  }
-
-  // update animations
-  let max = Math.max(maxTime(lseq, period), maxTime(rseq, period));
-  updateLballs(lseq, period, max);
-  updateRballs(rseq, period, max);
-  recolorRandomly();
-
-  clearButtonColor();
-  document.getElementById("err").innerHTML = "";
+  rafId = window.requestAnimationFrame(draw);
 }

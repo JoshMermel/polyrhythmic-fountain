@@ -1,0 +1,18 @@
+{
+  "name": "Polyrhythmic Fountain",
+  "short_name": "Polyrhythm",
+  "description": "Animate juggling fountains with arbitrary left and right hand polyrhythms.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#222222",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
