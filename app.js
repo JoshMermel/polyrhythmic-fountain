@@ -123,7 +123,17 @@ function applyParsedPattern(leftBeats, rightBeats, period, ratioKey = null) {
   syncUrlState(leftBeats, rightBeats, period, lb.count, rb.count);
 }
 
-function updateFromInputs() {
+function detectRatioKey(leftBeats, rightBeats, period) {
+  const l = leftBeats.length;
+  const r = rightBeats.length;
+  if (l < 1 || l > 6 || r < 1 || r > 6 || l === r) {
+    return null;
+  }
+  const matchesEvenly = (beats, count) => beats.every((b, i) => Math.abs(b - (period * i) / count) < 1e-3);
+  return matchesEvenly(leftBeats, l) && matchesEvenly(rightBeats, r) ? `${l}:${r}` : null;
+}
+
+function updateFromInputs({ preserveRatio = false } = {}) {
   const periodRaw = document.getElementById('period').value.trim();
   const period = Number(periodRaw);
   if (!periodRaw || !Number.isFinite(period)) {
@@ -147,7 +157,10 @@ function updateFromInputs() {
     return;
   }
 
-  applyParsedPattern(leftParsed.beats, rightParsed.beats, period, null);
+  const ratioKey = preserveRatio
+    ? activeRatioKey
+    : detectRatioKey(leftParsed.beats, rightParsed.beats, period);
+  applyParsedPattern(leftParsed.beats, rightParsed.beats, period, ratioKey);
 }
 
 function loadPatternIntoInputs(leftBeats, rightBeats, period, ratioKey = null) {
@@ -222,7 +235,7 @@ function tryLoadFromUrl() {
   if (rb && /^[1-6]$/.test(rb)) {
     document.getElementById('right_balls').value = rb;
   }
-  loadPatternIntoInputs(lp.beats, rp.beats, period, null);
+  loadPatternIntoInputs(lp.beats, rp.beats, period, detectRatioKey(lp.beats, rp.beats, period));
   return true;
 }
 
@@ -232,8 +245,11 @@ function initApp() {
   document.getElementById('random-nice').addEventListener('click', loadRandomNice);
   document.getElementById('random-arhythmic').addEventListener('click', loadRandomArhythmic);
 
-  for (const id of ['left', 'right', 'period', 'left_balls', 'right_balls']) {
-    document.getElementById(id).addEventListener('change', updateFromInputs);
+  for (const id of ['left', 'right', 'period']) {
+    document.getElementById(id).addEventListener('change', () => updateFromInputs());
+  }
+  for (const id of ['left_balls', 'right_balls']) {
+    document.getElementById(id).addEventListener('change', () => updateFromInputs({ preserveRatio: true }));
   }
 
   for (const radio of document.querySelectorAll('input[name="colors"]')) {

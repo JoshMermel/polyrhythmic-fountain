@@ -16,10 +16,6 @@ export function setSoundEnabled(on) {
   }
 }
 
-export function isSoundEnabled() {
-  return enabled;
-}
-
 function playClick(freq) {
   if (!enabled || !audioCtx || audioCtx.state !== 'running') {
     return;

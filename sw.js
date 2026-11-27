@@ -1,4 +1,4 @@
-const CACHE_NAME = 'polyrhythmic-fountain-v1';
+const CACHE_NAME = 'polyrhythmic-fountain-v2';
 const ASSETS = [
   './',
   './index.html',
