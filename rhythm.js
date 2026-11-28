@@ -39,12 +39,9 @@ export function parseBeatList(raw, period, handLabel = 'Hand') {
   return { beats };
 }
 
-// Formats a beat sequence concisely (trimming noisy floating-point tails like 33.333333333).
+// Formats a beat sequence concisely without losing significant digits on fractional beats.
 export function formatBeatList(beats) {
-  return beats.map(b => {
-    const rounded = Math.round(b * 100) / 100;
-    return Number.isInteger(rounded) ? String(rounded) : String(rounded);
-  }).join(', ');
+  return beats.map(b => String(Number(b.toPrecision(10)))).join(', ');
 }
 
 // Generates a clean polyrhythmic ratio preset (l beats in left hand, r beats in right hand).
@@ -77,20 +74,17 @@ export function generateRandomNiceRatio() {
 function randomBeatSeq(minSpacing, period) {
   const seq = [];
   const firstMax = Math.max(0, Math.min(period - 1, 40));
-  seq.push(randInt(0, firstMax));
+  const first = randInt(0, firstMax);
+  seq.push(first);
+  const maxLast = first + period - minSpacing;
   while (true) {
     const last = seq[seq.length - 1];
     const nextMin = last + minSpacing;
-    if (nextMin >= period) {
+    if (nextMin > maxLast || nextMin >= period) {
       break;
     }
-    const nextMax = Math.min(period - 1, nextMin + 95);
-    const next = randInt(nextMin, nextMax);
-    if (next < period) {
-      seq.push(next);
-    } else {
-      break;
-    }
+    const nextMax = Math.min(period - 1, maxLast, nextMin + 95);
+    seq.push(randInt(nextMin, nextMax));
   }
   return seq;
 }
@@ -169,7 +163,7 @@ export function buildHandRhythm(beats, period, numBalls = 2) {
     const throwDur = beats[i] - srcTime;
 
     const dwellDur = Math.min(throwDur * DWELL_FRACTION, gapSincePrev * MAX_GAP_DWELL_FRACTION);
-    const flightDur = Math.max(0.01, throwDur - dwellDur);
+    const flightDur = Math.max(0, throwDur - dwellDur);
     if (flightDur > maxFlightDur) {
       maxFlightDur = flightDur;
     }
@@ -222,7 +216,8 @@ export function evaluateBallWorld(track, time, tossX, catchX, maxFlightDur) {
   const { downIdx, upTime, downTime } = findThrowInterval(t, track.times, track.cyclePeriod);
   const dwellDur = track.dwellDurs[downIdx];
   const throwDur = downTime - upTime;
-  const flightDur = Math.max(1e-6, throwDur - dwellDur);
+  const eps = Math.max(1e-12 * track.cyclePeriod, Number.EPSILON);
+  const flightDur = Math.max(eps, throwDur - dwellDur);
   const elapsed = t - upTime;
 
   if (elapsed < flightDur) {
@@ -236,7 +231,7 @@ export function evaluateBallWorld(track, time, tossX, catchX, maxFlightDur) {
   }
 
   // Dwell scoop from catchX back to tossX (identical to hand trajectory!)
-  const u = Math.min(1, Math.max(0, (elapsed - flightDur) / Math.max(1e-6, dwellDur)));
+  const u = dwellDur > 0 ? Math.min(1, Math.max(0, (elapsed - flightDur) / dwellDur)) : 1;
   const x = catchX + (tossX - catchX) * u;
   const y = -DWELL_DEPTH * 4 * u * (1 - u);
   return { x, y, phase: 'dwell' };
@@ -278,10 +273,13 @@ export function evaluateHandWorld(handEvents, period, time, tossX, catchX) {
   }
 
   const timeUntilNext = nextTime - t;
+  const eps = Math.max(1e-12 * period, Number.EPSILON);
 
   // Phase 1: Dwell — matches evaluateBallWorld identically!
   if (timeUntilNext <= nextEvent.dwellDur) {
-    const u = Math.min(1, Math.max(0, (nextEvent.dwellDur - timeUntilNext) / Math.max(1e-6, nextEvent.dwellDur)));
+    const u = nextEvent.dwellDur > 0
+      ? Math.min(1, Math.max(0, (nextEvent.dwellDur - timeUntilNext) / nextEvent.dwellDur))
+      : 1;
     const x = catchX + (tossX - catchX) * u;
     const y = -DWELL_DEPTH * 4 * u * (1 - u);
     return { x, y, phase: 'dwell' };
@@ -290,7 +288,7 @@ export function evaluateHandWorld(handEvents, period, time, tossX, catchX) {
   // Phase 2: Empty-hand return from tossX back to catchX
   const nextCatchTime = nextTime - nextEvent.dwellDur;
   const gap = nextCatchTime - prevTime;
-  if (gap <= 1e-6) {
+  if (gap <= eps) {
     return { x: catchX, y: 0, phase: 'wait' };
   }
 

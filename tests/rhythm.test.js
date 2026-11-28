@@ -95,12 +95,49 @@ describe('rhythm.js parsing and presets', () => {
     }
   });
 
-  it('always generates valid non-empty arhythmic patterns', () => {
-    for (let i = 0; i < 200; i++) {
+  it('always generates valid non-empty arhythmic patterns with wrap-around spacing >= 30', () => {
+    for (let i = 0; i < 500; i++) {
       const { left, right, period } = generateRandomArhythmic();
       assert.ok(left.length >= 1 && right.length >= 1);
       assert.equal(parseBeatList(left.join(','), period).error, undefined);
       assert.equal(parseBeatList(right.join(','), period).error, undefined);
+      for (const seq of [left, right]) {
+        for (let j = 1; j < seq.length; j++) {
+          assert.ok(seq[j] - seq[j - 1] >= 30, `Internal gap < 30 in ${seq}`);
+        }
+        const wrapGap = (seq[0] + period) - seq[seq.length - 1];
+        assert.ok(wrapGap >= 30, `Wrap gap ${wrapGap} < 30 for seq=${seq}, period=${period}`);
+      }
+    }
+  });
+
+  it('is scale-invariant across arbitrary measure units (e.g. 0,1,2/3 vs 0,40,80/120)', () => {
+    const baseBeats = [0, 40, 80];
+    const basePeriod = 120;
+    const base = buildHandRhythm(baseBeats, basePeriod, 2);
+
+    for (const scale of [1 / 40, 0.001, 10]) {
+      const scaledBeats = baseBeats.map(b => b * scale);
+      const scaledPeriod = basePeriod * scale;
+      const scaled = buildHandRhythm(scaledBeats, scaledPeriod, 2);
+
+      assert.ok(Math.abs(scaled.maxFlightDur - base.maxFlightDur * scale) < 1e-9 * Math.max(1, scale));
+
+      for (let step = 0; step < 50; step++) {
+        const phase = step / 50;
+        const baseT = phase * base.ballTracks[0].cyclePeriod;
+        const scaledT = phase * scaled.ballTracks[0].cyclePeriod;
+
+        const baseBall = evaluateBallWorld(base.ballTracks[0], baseT, THROW_X[true], CATCH_X[true], base.maxFlightDur);
+        const scaledBall = evaluateBallWorld(scaled.ballTracks[0], scaledT, THROW_X[true], CATCH_X[true], scaled.maxFlightDur);
+        assert.ok(Math.abs(baseBall.x - scaledBall.x) < 1e-9, `x differed at scale=${scale}, phase=${phase}`);
+        assert.ok(Math.abs(baseBall.y - scaledBall.y) < 1e-9, `y differed at scale=${scale}, phase=${phase}`);
+
+        const baseHand = evaluateHandWorld(base.handEvents, basePeriod, baseT, THROW_X[true], CATCH_X[true]);
+        const scaledHand = evaluateHandWorld(scaled.handEvents, scaledPeriod, scaledT, THROW_X[true], CATCH_X[true]);
+        assert.ok(Math.abs(baseHand.x - scaledHand.x) < 1e-9, `hand x differed at scale=${scale}, phase=${phase}`);
+        assert.ok(Math.abs(baseHand.y - scaledHand.y) < 1e-9, `hand y differed at scale=${scale}, phase=${phase}`);
+      }
     }
   });
 });

@@ -18,10 +18,12 @@ import {
 
 const BASE_RADIUS = 10;
 const BASE_DWELL_PX_PER_Y = 9;
+const REF_AVG_BEAT_GAP = 48; // Reference gap (e.g. 3:2 at period 120) so playback speed is scale-invariant
 
 let pace = 1;
 let keyframeCount = 0;
 let period = 120;
+let beatUnitScale = 1;
 let leftRhythm = null;
 let rightRhythm = null;
 let maxFlightDur = 1;
@@ -217,9 +219,11 @@ export function applyColors(mode = colorMode) {
 
 export function setPattern(leftBeats, rightBeats, measurePeriod, leftCount = 2, rightCount = 2, mode = colorMode) {
   period = measurePeriod;
+  const avgBeats = Math.max(1, (leftBeats.length + rightBeats.length) / 2);
+  beatUnitScale = (measurePeriod / avgBeats) / REF_AVG_BEAT_GAP;
   leftRhythm = buildHandRhythm(leftBeats, measurePeriod, leftCount);
   rightRhythm = buildHandRhythm(rightBeats, measurePeriod, rightCount);
-  maxFlightDur = Math.max(leftRhythm.maxFlightDur, rightRhythm.maxFlightDur, 1);
+  maxFlightDur = Math.max(leftRhythm.maxFlightDur, rightRhythm.maxFlightDur);
 
   leftBalls = leftRhythm.ballTracks.map(track => ({
     track,
@@ -288,7 +292,7 @@ function draw(timestamp) {
   const delta = Math.min(timestamp - lastDrawTime, 100);
   lastDrawTime = timestamp;
 
-  keyframeCount += delta * pace / 16;
+  keyframeCount += (delta * pace / 16) * beatUnitScale;
 
   ctx.clearRect(0, 0, logicalWidth, logicalHeight);
   drawJuggler(ctx, keyframeCount, cachedMetrics);

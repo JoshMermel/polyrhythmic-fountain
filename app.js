@@ -46,12 +46,16 @@ function setActiveRatioButton(key) {
   }
 }
 
+function formatUrlNumber(n) {
+  return String(Number(n.toPrecision(12)));
+}
+
 function syncUrlState(leftBeats, rightBeats, period, leftBalls, rightBalls) {
   try {
     const url = new URL(window.location.href);
-    url.searchParams.set('l', leftBeats.map(b => Math.round(b * 100) / 100).join(','));
-    url.searchParams.set('r', rightBeats.map(b => Math.round(b * 100) / 100).join(','));
-    url.searchParams.set('p', String(Math.round(period * 100) / 100));
+    url.searchParams.set('l', leftBeats.map(formatUrlNumber).join(','));
+    url.searchParams.set('r', rightBeats.map(formatUrlNumber).join(','));
+    url.searchParams.set('p', formatUrlNumber(period));
     if (leftBalls !== 2) {
       url.searchParams.set('lb', String(leftBalls));
     } else {
@@ -212,30 +216,44 @@ function buildRatioGrid() {
 
 function tryLoadFromUrl() {
   const params = new URLSearchParams(window.location.search);
-  const lRaw = params.get('l');
-  const rRaw = params.get('r');
-  const pRaw = params.get('p');
-  if (!lRaw || !rRaw || !pRaw) {
+  const hasUrlPattern = params.has('l') || params.has('r') || params.has('p');
+  if (!hasUrlPattern) {
     return false;
   }
-  const period = Number(pRaw);
-  if (!Number.isFinite(period) || period <= 0) {
-    return false;
+
+  const lRaw = params.get('l') ?? '';
+  const rRaw = params.get('r') ?? '';
+  const pRaw = params.get('p') ?? '';
+  document.getElementById('left').value = lRaw;
+  document.getElementById('right').value = rRaw;
+  document.getElementById('period').value = pRaw;
+  if (params.has('lb')) {
+    document.getElementById('left_balls').value = params.get('lb');
+  }
+  if (params.has('rb')) {
+    document.getElementById('right_balls').value = params.get('rb');
+  }
+
+  const period = Number(pRaw.trim());
+  if (!pRaw.trim() || !Number.isFinite(period)) {
+    showError(`Failed to parse measure length '${pRaw}' from URL as a number.`);
+    return true;
+  }
+  if (period <= 0) {
+    showError('Measure length in URL must be greater than 0.');
+    return true;
   }
   const lp = parseBeatList(lRaw, period, 'Left hand');
+  if (lp.error) {
+    showError(lp.error);
+    return true;
+  }
   const rp = parseBeatList(rRaw, period, 'Right hand');
-  if (lp.error || rp.error) {
-    return false;
+  if (rp.error) {
+    showError(rp.error);
+    return true;
   }
-  const lb = params.get('lb');
-  const rb = params.get('rb');
-  if (lb && /^[1-6]$/.test(lb)) {
-    document.getElementById('left_balls').value = lb;
-  }
-  if (rb && /^[1-6]$/.test(rb)) {
-    document.getElementById('right_balls').value = rb;
-  }
-  loadPatternIntoInputs(lp.beats, rp.beats, period, detectRatioKey(lp.beats, rp.beats, period));
+  applyParsedPattern(lp.beats, rp.beats, period, detectRatioKey(lp.beats, rp.beats, period));
   return true;
 }
 
