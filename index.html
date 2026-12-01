@@ -5,8 +5,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#222222">
+  <meta name="description" content="Visualize and listen to polyrhythmic and arhythmic juggling fountains with a 3D-IK juggler, live beat timeline, and 30 preset ratios.">
+  <meta property="og:title" content="Polyrhythmic Fountain">
+  <meta property="og:description" content="Explore polyrhythmic juggling ratios (2:3, 3:4, 5:4, ...) and custom beat sequences with a live beat timeline and Web Audio clicks.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://joshmermelstein.com/polyrhythmic-fountain/">
+  <meta property="og:image" content="https://joshmermelstein.com/polyrhythmic-fountain/screenshot.png">
   <title>Polyrhythmic Fountain</title>
   <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -14,7 +21,7 @@
 <body>
   <main class="page">
     <div class="layout">
-      <section class="column controls-column" aria-label="Rhythm controls">
+      <section class="column top-controls" aria-label="Rhythm actions">
         <header class="title-block">
           <h1>Polyrhythmic Fountain</h1>
         </header>
@@ -27,7 +34,16 @@
           <button type="button" class="btn" id="random-nice">Randomize Nicely</button>
           <button type="button" class="btn" id="random-arhythmic">Randomize Arhythmically</button>
         </div>
+      </section>
 
+      <section class="column animator-column" aria-label="Polyrhythmic fountain animator">
+        <canvas id="canvas" width="350" height="600"></canvas>
+        <div class="timeline-box">
+          <div id="beat-timeline"></div>
+        </div>
+      </section>
+
+      <section class="column settings-column" aria-label="Rhythm parameters">
         <div class="control-section">
           <div class="field-group">
             <label class="control-label" for="left">Left hand beats</label>
@@ -39,7 +55,7 @@
           </div>
           <div class="control-row">
             <label class="control-label" for="period">Measure length</label>
-            <input type="number" class="num-input" id="period" min="1" step="any">
+            <input type="number" class="num-input" id="period" min="0" step="any">
           </div>
           <div class="control-row">
             <span class="control-label">Objects per hand (L / R)</span>
@@ -84,17 +100,10 @@
           </div>
         </div>
 
-        <div class="control-section">
-          <div class="control-label">Preset ratios (Left : Right)</div>
+        <details class="control-section presets-details" id="presets-details" open>
+          <summary class="control-label presets-summary">Preset ratios (Left : Right)</summary>
           <div id="ratio-grid" class="ratio-grid" role="group" aria-label="Polyrhythm preset ratios"></div>
-        </div>
-      </section>
-
-      <section class="column animator-column" aria-label="Polyrhythmic fountain animator">
-        <canvas id="canvas" width="350" height="600"></canvas>
-        <div class="timeline-box">
-          <div id="beat-timeline"></div>
-        </div>
+        </details>
       </section>
     </div>
   </main>

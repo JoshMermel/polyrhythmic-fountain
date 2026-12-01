@@ -1,10 +1,12 @@
 const CACHE_PREFIX = 'polyrhythmic-fountain-';
-const CACHE_NAME = `${CACHE_PREFIX}v4`;
+const CACHE_NAME = `${CACHE_PREFIX}v5`;
+const NETWORK_TIMEOUT_MS = 4000;
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './state_io.js',
   './rhythm.js',
   './juggler.js',
   './anim.js',
@@ -14,7 +16,14 @@ const ASSETS = [
   './utils.js',
   './manifest.json',
   './icon.svg',
+  './apple-touch-icon.png',
 ];
+
+function fetchWithTimeout(request, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -45,7 +54,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    fetch(request)
+    fetchWithTimeout(request, NETWORK_TIMEOUT_MS)
       .then((response) => {
         if (response && response.ok) {
           const copy = response.clone();

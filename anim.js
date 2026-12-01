@@ -15,6 +15,7 @@ import {
   RIGHT_HAND_COLOR,
   pickDistinctColors,
 } from './colors.js';
+import { getSyncedBeatTime, syncAudioClock } from './sound.js';
 
 const BASE_RADIUS = 10;
 const BASE_DWELL_PX_PER_Y = 9;
@@ -30,8 +31,6 @@ let maxFlightDur = 1;
 let leftBalls = [];
 let rightBalls = [];
 let colorMode = 'by_hand';
-let leftHandColor = LEFT_HAND_COLOR;
-let rightHandColor = RIGHT_HAND_COLOR;
 
 let canvasEl = null;
 let ctx = null;
@@ -39,13 +38,31 @@ let logicalWidth = 350;
 let logicalHeight = 600;
 let cachedMetrics = computeSceneMetrics(350, 600);
 let lastDrawTime = null;
-let lastPhase = null;
 let rafId = null;
 let resizeBound = false;
 let onFrameCallback = null;
 
+function currentUnitsPerSec() {
+  return (1000 / 16) * pace * beatUnitScale;
+}
+
+function pushAudioSync() {
+  syncAudioClock(
+    keyframeCount,
+    currentUnitsPerSec(),
+    leftRhythm ? leftRhythm.beats : [],
+    rightRhythm ? rightRhythm.beats : [],
+    period
+  );
+}
+
 export function setPace(newPace) {
+  const synced = getSyncedBeatTime();
+  if (synced !== null) {
+    keyframeCount = synced;
+  }
   pace = newPace;
+  pushAudioSync();
 }
 
 export function setOnFrame(cb) {
@@ -53,11 +70,15 @@ export function setOnFrame(cb) {
 }
 
 export function getHandColors() {
-  return { left: leftHandColor, right: rightHandColor };
+  return { left: LEFT_HAND_COLOR, right: RIGHT_HAND_COLOR };
+}
+
+export function getBeatTime() {
+  const synced = getSyncedBeatTime();
+  return synced !== null ? synced : keyframeCount;
 }
 
 export function computeSceneMetrics(canvasWidth, canvasHeight) {
-  const zoom = 1.0;
   const radius = BASE_RADIUS;
   const jugglerScale = canvasWidth / 350;
   const dwellPxPerY = BASE_DWELL_PX_PER_Y;
@@ -68,7 +89,6 @@ export function computeSceneMetrics(canvasWidth, canvasHeight) {
   const flightPxPerY = Math.max(80, handLineY - topMargin);
 
   return {
-    zoom,
     radius,
     jugglerScale,
     handLineY,
@@ -126,7 +146,7 @@ function drawJuggler(ctx2d, t, metrics) {
     metrics.handLineY,
     metrics.canvasWidth,
     metrics.canvasHeight,
-    metrics.zoom
+    1
   );
   const s = pose.scale;
   const cx = pose.collar.x;
@@ -195,13 +215,11 @@ function drawJuggler(ctx2d, t, metrics) {
 export function applyColors(mode = colorMode) {
   colorMode = mode;
   if (colorMode === 'by_hand') {
-    leftHandColor = LEFT_HAND_COLOR;
-    rightHandColor = RIGHT_HAND_COLOR;
     for (const ball of leftBalls) {
-      ball.color = leftHandColor;
+      ball.color = LEFT_HAND_COLOR;
     }
     for (const ball of rightBalls) {
-      ball.color = rightHandColor;
+      ball.color = RIGHT_HAND_COLOR;
     }
   } else {
     const total = leftBalls.length + rightBalls.length;
@@ -212,9 +230,8 @@ export function applyColors(mode = colorMode) {
     for (let i = 0; i < rightBalls.length; i++) {
       rightBalls[i].color = picked[leftBalls.length + i];
     }
-    leftHandColor = leftBalls[0]?.color || LEFT_HAND_COLOR;
-    rightHandColor = rightBalls[0]?.color || RIGHT_HAND_COLOR;
   }
+  renderFrame();
 }
 
 export function setPattern(leftBeats, rightBeats, measurePeriod, leftCount = 2, rightCount = 2, mode = colorMode) {
@@ -239,8 +256,8 @@ export function setPattern(leftBeats, rightBeats, measurePeriod, leftCount = 2, 
   }));
 
   keyframeCount = 0;
-  lastPhase = null;
   applyColors(mode);
+  pushAudioSync();
 }
 
 export function resizeCanvas() {
@@ -254,6 +271,7 @@ export function resizeCanvas() {
   canvasEl.height = Math.round(logicalHeight * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   cachedMetrics = computeSceneMetrics(logicalWidth, logicalHeight);
+  renderFrame();
 }
 
 export function startAnimation(canvas) {
@@ -285,15 +303,10 @@ function drawBallsList(ctx2d, list, t, metrics) {
   }
 }
 
-function draw(timestamp) {
-  if (lastDrawTime === null) {
-    lastDrawTime = timestamp;
+export function renderFrame() {
+  if (!ctx) {
+    return;
   }
-  const delta = Math.min(timestamp - lastDrawTime, 100);
-  lastDrawTime = timestamp;
-
-  keyframeCount += (delta * pace / 16) * beatUnitScale;
-
   ctx.clearRect(0, 0, logicalWidth, logicalHeight);
   drawJuggler(ctx, keyframeCount, cachedMetrics);
   drawBallsList(ctx, leftBalls, keyframeCount, cachedMetrics);
@@ -301,9 +314,24 @@ function draw(timestamp) {
 
   if (period > 0 && onFrameCallback) {
     const curPhase = mod(keyframeCount, period);
-    onFrameCallback(lastPhase, curPhase, period);
-    lastPhase = curPhase;
+    onFrameCallback(curPhase, period);
+  }
+}
+
+function draw(timestamp) {
+  if (lastDrawTime === null) {
+    lastDrawTime = timestamp;
+  }
+  const delta = Math.min(timestamp - lastDrawTime, 100);
+  lastDrawTime = timestamp;
+
+  const syncedBeatTime = getSyncedBeatTime();
+  if (syncedBeatTime !== null) {
+    keyframeCount = syncedBeatTime;
+  } else {
+    keyframeCount += (delta * pace / 16) * beatUnitScale;
   }
 
+  renderFrame();
   rafId = window.requestAnimationFrame(draw);
 }

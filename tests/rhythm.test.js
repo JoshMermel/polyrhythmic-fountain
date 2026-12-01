@@ -10,6 +10,13 @@ import {
   evaluateHandWorld,
 } from '../rhythm.js';
 import { THROW_X, CATCH_X } from '../juggler.js';
+import {
+  validateRhythmInputs,
+  serializeUrlParams,
+  parseUrlPatternParams,
+  detectRatioKey,
+} from '../state_io.js';
+import { collectScheduledClicks } from '../sound.js';
 
 describe('rhythm.js parsing and presets', () => {
   it('validates beat lists cleanly and rejects empty, negative, duplicate, or out-of-range beats', () => {
@@ -139,5 +146,50 @@ describe('rhythm.js parsing and presets', () => {
         assert.ok(Math.abs(baseHand.y - scaledHand.y) < 1e-9, `hand y differed at scale=${scale}, phase=${phase}`);
       }
     }
+  });
+});
+
+describe('state_io.js URL load/save & validation', () => {
+  it('round-trips high-precision fractional beats through URL params without rounding errors', () => {
+    const left = [0, 119.996];
+    const right = [0, 0.333333, 60.004];
+    const period = 120;
+    const params = serializeUrlParams(left, right, period, 3, 2);
+    assert.equal(params.get('lb'), '3');
+    assert.equal(params.get('rb'), null);
+
+    const parsed = parseUrlPatternParams('?' + params.toString());
+    assert.equal(parsed.present, true);
+    assert.equal(parsed.error, undefined);
+    assert.deepEqual(parsed.leftBeats, left);
+    assert.deepEqual(parsed.rightBeats, right);
+    assert.equal(parsed.period, period);
+    assert.equal(parsed.leftBalls, 3);
+    assert.equal(parsed.rightBalls, 2);
+  });
+
+  it('reports parse errors on invalid shared URLs instead of ignoring them', () => {
+    const bad = parseUrlPatternParams('?l=0,50,200&r=0,60&p=120');
+    assert.equal(bad.present, true);
+    assert.ok(bad.error);
+    assert.equal(bad.raw.leftRaw, '0,50,200');
+
+    const absent = parseUrlPatternParams('');
+    assert.equal(absent.present, false);
+
+    assert.equal(detectRatioKey([0, 1, 2], [0, 1.5], 3), '3:2');
+    assert.ok(validateRhythmInputs({ leftRaw: '0, 40', rightRaw: '0, 60', periodRaw: '120', leftBallsRaw: '7' }).error);
+  });
+});
+
+describe('sound.js lookahead beat scheduler', () => {
+  it('collects exact beat clicks across measure wraps and multi-measure windows', () => {
+    const beats = [0, 40, 80];
+    const clicks = collectScheduledClicks(beats, 120, 75, 250);
+    assert.deepEqual(clicks, [80, 120, 160, 200, 240]);
+
+    // Boundary inclusivity: [start, end)
+    assert.deepEqual(collectScheduledClicks([0, 60], 120, 60, 120), [60]);
+    assert.deepEqual(collectScheduledClicks([0, 60], 120, 61, 120), []);
   });
 });

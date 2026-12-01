@@ -1,10 +1,14 @@
 import {
-  parseBeatList,
   formatBeatList,
   buildRatioPattern,
   generateRandomNiceRatio,
   generateRandomArhythmic,
 } from './rhythm.js';
+import {
+  validateRhythmInputs,
+  serializeUrlParams,
+  parseUrlPatternParams,
+} from './state_io.js';
 import {
   startAnimation,
   setPattern,
@@ -12,15 +16,13 @@ import {
   setPace,
   setOnFrame,
   getHandColors,
+  getBeatTime,
 } from './anim.js';
 import {
   renderBeatTimeline,
   updateTimelinePlayhead,
 } from './timeline.js';
-import {
-  setSoundEnabled,
-  triggerBeatSounds,
-} from './sound.js';
+import { setSoundEnabled } from './sound.js';
 
 let currentLeftBeats = [];
 let currentRightBeats = [];
@@ -46,26 +48,11 @@ function setActiveRatioButton(key) {
   }
 }
 
-function formatUrlNumber(n) {
-  return String(Number(n.toPrecision(12)));
-}
-
 function syncUrlState(leftBeats, rightBeats, period, leftBalls, rightBalls) {
   try {
     const url = new URL(window.location.href);
-    url.searchParams.set('l', leftBeats.map(formatUrlNumber).join(','));
-    url.searchParams.set('r', rightBeats.map(formatUrlNumber).join(','));
-    url.searchParams.set('p', formatUrlNumber(period));
-    if (leftBalls !== 2) {
-      url.searchParams.set('lb', String(leftBalls));
-    } else {
-      url.searchParams.delete('lb');
-    }
-    if (rightBalls !== 2) {
-      url.searchParams.set('rb', String(rightBalls));
-    } else {
-      url.searchParams.delete('rb');
-    }
+    const params = serializeUrlParams(leftBeats, rightBeats, period, leftBalls, rightBalls);
+    url.search = params.toString();
     const next = url.pathname + url.search + url.hash;
     const cur = window.location.pathname + window.location.search + window.location.hash;
     if (next !== cur) {
@@ -80,18 +67,6 @@ function getColorMode() {
   return document.getElementById('by_hand').checked ? 'by_hand' : 'per_ball';
 }
 
-function parseHandBallCount(id, label) {
-  const raw = document.getElementById(id).value.trim();
-  if (!/^\d+$/.test(raw)) {
-    return { error: `${label} objects must be a whole number from 1 to 6.` };
-  }
-  const n = parseInt(raw, 10);
-  if (n < 1 || n > 6) {
-    return { error: `${label} objects must be between 1 and 6.` };
-  }
-  return { count: n };
-}
-
 function refreshTimeline() {
   const { left, right } = getHandColors();
   renderBeatTimeline(
@@ -104,74 +79,58 @@ function refreshTimeline() {
   );
 }
 
-function applyParsedPattern(leftBeats, rightBeats, period, ratioKey = null) {
-  const lb = parseHandBallCount('left_balls', 'Left hand');
-  if (lb.error) {
-    showError(lb.error);
-    return;
-  }
-  const rb = parseHandBallCount('right_balls', 'Right hand');
-  if (rb.error) {
-    showError(rb.error);
-    return;
-  }
-
+function applyParsedPattern(leftBeats, rightBeats, period, leftBalls, rightBalls, ratioKey = null) {
   hideError();
   currentLeftBeats = leftBeats;
   currentRightBeats = rightBeats;
   currentPeriod = period;
 
-  setPattern(leftBeats, rightBeats, period, lb.count, rb.count, getColorMode());
+  setPattern(leftBeats, rightBeats, period, leftBalls, rightBalls, getColorMode());
   setActiveRatioButton(ratioKey);
   refreshTimeline();
-  syncUrlState(leftBeats, rightBeats, period, lb.count, rb.count);
-}
-
-function detectRatioKey(leftBeats, rightBeats, period) {
-  const l = leftBeats.length;
-  const r = rightBeats.length;
-  if (l < 1 || l > 6 || r < 1 || r > 6 || l === r) {
-    return null;
-  }
-  const matchesEvenly = (beats, count) => beats.every((b, i) => Math.abs(b - (period * i) / count) < 1e-3);
-  return matchesEvenly(leftBeats, l) && matchesEvenly(rightBeats, r) ? `${l}:${r}` : null;
+  syncUrlState(leftBeats, rightBeats, period, leftBalls, rightBalls);
 }
 
 function updateFromInputs({ preserveRatio = false } = {}) {
-  const periodRaw = document.getElementById('period').value.trim();
-  const period = Number(periodRaw);
-  if (!periodRaw || !Number.isFinite(period)) {
-    showError(`Failed to parse measure length '${periodRaw}' as a number.`);
-    return;
-  }
-  if (period <= 0) {
-    showError('Measure length must be greater than 0.');
-    return;
-  }
-
-  const leftParsed = parseBeatList(document.getElementById('left').value, period, 'Left hand');
-  if (leftParsed.error) {
-    showError(leftParsed.error);
+  const validated = validateRhythmInputs({
+    leftRaw: document.getElementById('left').value,
+    rightRaw: document.getElementById('right').value,
+    periodRaw: document.getElementById('period').value,
+    leftBallsRaw: document.getElementById('left_balls').value,
+    rightBallsRaw: document.getElementById('right_balls').value,
+  });
+  if (validated.error) {
+    showError(validated.error);
     return;
   }
 
-  const rightParsed = parseBeatList(document.getElementById('right').value, period, 'Right hand');
-  if (rightParsed.error) {
-    showError(rightParsed.error);
-    return;
-  }
-
-  const ratioKey = preserveRatio
-    ? activeRatioKey
-    : detectRatioKey(leftParsed.beats, rightParsed.beats, period);
-  applyParsedPattern(leftParsed.beats, rightParsed.beats, period, ratioKey);
+  const ratioKey = preserveRatio ? activeRatioKey : validated.ratioKey;
+  applyParsedPattern(
+    validated.leftBeats,
+    validated.rightBeats,
+    validated.period,
+    validated.leftBalls,
+    validated.rightBalls,
+    ratioKey
+  );
 }
 
 function loadPatternIntoInputs(leftBeats, rightBeats, period, ratioKey = null) {
   document.getElementById('left').value = formatBeatList(leftBeats);
   document.getElementById('right').value = formatBeatList(rightBeats);
   document.getElementById('period').value = String(period);
-  applyParsedPattern(leftBeats, rightBeats, period, ratioKey);
+  const validated = validateRhythmInputs({
+    leftRaw: document.getElementById('left').value,
+    rightRaw: document.getElementById('right').value,
+    periodRaw: document.getElementById('period').value,
+    leftBallsRaw: document.getElementById('left_balls').value,
+    rightBallsRaw: document.getElementById('right_balls').value,
+  });
+  if (validated.error) {
+    showError(validated.error);
+    return;
+  }
+  applyParsedPattern(leftBeats, rightBeats, period, validated.leftBalls, validated.rightBalls, ratioKey);
 }
 
 function loadRatio(l, r) {
@@ -215,50 +174,45 @@ function buildRatioGrid() {
 }
 
 function tryLoadFromUrl() {
-  const params = new URLSearchParams(window.location.search);
-  const hasUrlPattern = params.has('l') || params.has('r') || params.has('p');
-  if (!hasUrlPattern) {
+  const result = parseUrlPatternParams(window.location.search);
+  if (!result.present) {
     return false;
   }
 
-  const lRaw = params.get('l') ?? '';
-  const rRaw = params.get('r') ?? '';
-  const pRaw = params.get('p') ?? '';
-  document.getElementById('left').value = lRaw;
-  document.getElementById('right').value = rRaw;
-  document.getElementById('period').value = pRaw;
-  if (params.has('lb')) {
-    document.getElementById('left_balls').value = params.get('lb');
+  document.getElementById('left').value = result.raw.leftRaw;
+  document.getElementById('right').value = result.raw.rightRaw;
+  document.getElementById('period').value = result.raw.periodRaw;
+  if (result.raw.hasLb) {
+    document.getElementById('left_balls').value = result.raw.leftBallsRaw;
   }
-  if (params.has('rb')) {
-    document.getElementById('right_balls').value = params.get('rb');
+  if (result.raw.hasRb) {
+    document.getElementById('right_balls').value = result.raw.rightBallsRaw;
   }
 
-  const period = Number(pRaw.trim());
-  if (!pRaw.trim() || !Number.isFinite(period)) {
-    showError(`Failed to parse measure length '${pRaw}' from URL as a number.`);
+  if (result.error) {
+    showError(result.error);
     return true;
   }
-  if (period <= 0) {
-    showError('Measure length in URL must be greater than 0.');
-    return true;
-  }
-  const lp = parseBeatList(lRaw, period, 'Left hand');
-  if (lp.error) {
-    showError(lp.error);
-    return true;
-  }
-  const rp = parseBeatList(rRaw, period, 'Right hand');
-  if (rp.error) {
-    showError(rp.error);
-    return true;
-  }
-  applyParsedPattern(lp.beats, rp.beats, period, detectRatioKey(lp.beats, rp.beats, period));
+
+  applyParsedPattern(
+    result.leftBeats,
+    result.rightBeats,
+    result.period,
+    result.leftBalls,
+    result.rightBalls,
+    result.ratioKey
+  );
   return true;
 }
 
 function initApp() {
   buildRatioGrid();
+
+  // Keep preset grid collapsed by default on narrow phone screens so controls stay compact.
+  const presetsDetails = document.getElementById('presets-details');
+  if (presetsDetails && window.innerWidth <= 760) {
+    presetsDetails.open = false;
+  }
 
   document.getElementById('random-nice').addEventListener('click', loadRandomNice);
   document.getElementById('random-arhythmic').addEventListener('click', loadRandomArhythmic);
@@ -279,7 +233,7 @@ function initApp() {
 
   const soundToggle = document.getElementById('sound_toggle');
   soundToggle.addEventListener('change', () => {
-    setSoundEnabled(soundToggle.checked);
+    setSoundEnabled(soundToggle.checked, getBeatTime());
   });
 
   const speedSlider = document.getElementById('animation_speed');
@@ -292,9 +246,8 @@ function initApp() {
   speedSlider.addEventListener('input', syncSpeed);
   syncSpeed();
 
-  setOnFrame((prevPhase, curPhase, period) => {
+  setOnFrame((curPhase, period) => {
     updateTimelinePlayhead(curPhase, period);
-    triggerBeatSounds(currentLeftBeats, currentRightBeats, prevPhase, curPhase);
   });
 
   if (!tryLoadFromUrl()) {
